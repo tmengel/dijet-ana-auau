@@ -11,6 +11,7 @@ macros/unfolding
 macros/random_cones
 macros/hijing/rhosub_debug
 *.pdf
+*.png
 
 rootfiles/
 
