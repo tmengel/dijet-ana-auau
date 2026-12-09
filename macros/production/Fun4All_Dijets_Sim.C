@@ -51,6 +51,7 @@
 #include <myana/ZVertexCut.h>
 #include <myana/TriggerSelect.h>
 #include <myana/AnaTreev1.h>
+#include <myana/HijingTowerLoader.h>
 #include <myana/RhoEtaCalibLookup.h>
 
 
@@ -73,6 +74,8 @@ TowerJetInput * GetTowerInput(
     const std::string & prefix = "TOWERINFO_CALIB" 
 );
 
+std::string GetHijingTreePath( const std::string & dstfile );
+
 // jet10_hijing  jet20_hijing  jet30_hijing  mb_hijing
 // [tmengel@sphnxuser02 dsts]$ cd jet10_hijing/
 // [tmengel@sphnxuser02 jet10_hijing]$ ls
@@ -85,17 +88,40 @@ void Fun4All_Dijets_Sim (
     const int nEvents               = 10,
     const int jetId                 = 10,
     const std::string & infile      = "/sphenix/tg/tg01/jets/tmengel/ppg14/sim_scaling/08_14_2026_v001/dsts/jet10_hijing/scaled/DST_SCALED_jet10_hijing31_pass2-00000.root",
-    const std::string & outfile     = "sim_output_ana.root"
+    const std::string & outfile     = "sim_output_ana.root",
+    // HIJING-only towers of the same segment (pass-1 CALO_TREE) for the
+    // PYTHIA/HIJING split of the jets: "" = derive from infile, "none" = no split
+    const std::string & hijingfile  = "",
+    // RetowerCEMC: a retowered tower is flagged bad when its dead area fraction
+    // is > frac_cut (1.0 = never); rescale scales the live energy up to the full area
+    const float retower_frac_cut    = 1.0,
+    const bool retower_rescale      = false
 )
 {
-    
+
     std::cout << "Fun4All_UEScaling_Pass3" << std::endl;
+    std::cout << "\tRetowerCEMC frac_cut " << retower_frac_cut << ", rescale " << retower_rescale << std::endl;
 
     Enable::VERBOSITY = 0;
 
     const std::string & cdbtag = "MDC2";
     const int run_number = 31;
     Enable::CDB = true;
+
+    // DST_UNSCALED_* holds the HIJING as simulated; everything else is taken to
+    // be DST_SCALED_*, where pass 2 scaled the HIJING towers by 1.11
+    const bool is_scaled = ( infile.find( "DST_UNSCALED_" ) == std::string::npos );
+    const float ue_scale_factor = is_scaled ? 1.11 : 1.0;
+
+    std::string hijing_tree = hijingfile;
+    if ( hijing_tree.empty() ) hijing_tree = GetHijingTreePath( infile );
+    if ( hijing_tree == "none" ) hijing_tree = "";
+    if ( !hijing_tree.empty() && gSystem -> AccessPathName( hijing_tree.c_str() ) )
+    {
+        std::cout << "\tHIJING-only tower tree " << hijing_tree << " not found, no PYTHIA/HIJING split" << std::endl;
+        hijing_tree = "";
+    }
+    std::cout << "\tUE scale factor " << ue_scale_factor << ", HIJING-only towers: " << ( hijing_tree.empty() ? "none" : hijing_tree ) << std::endl;
         
     auto * se = Fun4AllServer::instance();
     se -> Verbosity( 1 );
@@ -118,8 +144,8 @@ void Fun4All_Dijets_Sim (
 
     auto * rcemc = new RetowerCEMC( "RetowerCEMC" );
     rcemc -> set_towerinfo( true );
-    rcemc -> set_frac_cut( 1.0 );
-    rcemc -> set_do_rescale( false );
+    rcemc -> set_frac_cut( retower_frac_cut );
+    rcemc -> set_do_rescale( retower_rescale );
     rcemc -> set_towerNodePrefix( HIJETS::tower_prefix );
     rcemc -> Verbosity( Enable::VERBOSITY );
     se -> registerSubsystem( rcemc );
@@ -148,6 +174,26 @@ void Fun4All_Dijets_Sim (
     // es -> AddCut( zvc );
     es -> PrintCuts();
     se -> registerSubsystem( es );
+
+    if ( !hijing_tree.empty() )
+    {
+        // TOWERINFO_HIJING_{CEMC,HCALIN,HCALOUT}: the HIJING part of every tower
+        auto * htl = new HijingTowerLoader( hijing_tree );
+        htl -> set_scale_factor( ue_scale_factor );
+        htl -> set_input_tower_prefix( "TOWERINFO_CALIB" );
+        htl -> set_output_tower_prefix( "TOWERINFO_HIJING" );
+        htl -> Verbosity( Enable::VERBOSITY );
+        se -> registerSubsystem( htl );
+
+        // retowered exactly like TOWERINFO_CALIB_CEMC_RETOWER above
+        auto * rcemc_hijing = new RetowerCEMC( "RetowerCEMC_HIJING" );
+        rcemc_hijing -> set_towerinfo( true );
+        rcemc_hijing -> set_frac_cut( retower_frac_cut );
+        rcemc_hijing -> set_do_rescale( retower_rescale );
+        rcemc_hijing -> set_towerNodePrefix( "TOWERINFO_HIJING" );
+        rcemc_hijing -> Verbosity( Enable::VERBOSITY );
+        se -> registerSubsystem( rcemc_hijing );
+    }
 
     auto * tjr = new JetReco( "TowerJetReco" );
     for ( const auto & src : { Jet::CEMC_TOWERINFO_RETOWER, Jet::HCALIN_TOWERINFO, Jet::HCALOUT_TOWERINFO } )
@@ -214,22 +260,31 @@ void Fun4All_Dijets_Sim (
     tjr -> Verbosity( 0 );
     se -> registerSubsystem( tjr );
     
+    // rho must be computed as in the trees the rho eta calibrations were derived
+    // from (v007: every kT jet in the acceptance, signed E_T sum); with the
+    // default jet |eta| < 1.1 - R the rho, and so the subtracted UE, differs
     auto * trc = new DetermineTowerRho( "DetermineTowerRho_CEMC_Mult" );
     trc -> add_method( TowerRho::Method::MULT, "TowerRho_MULT_CEMC" );
     trc -> add_tower_input( GetTowerInput( Jet::CEMC_TOWERINFO_RETOWER ) );
+    trc -> set_jet_abs_eta( 10.0 );
+    trc -> set_use_signed_sum( true );
     se -> registerSubsystem( trc );
 
     trc = new DetermineTowerRho( "DetermineTowerRho_HCALIN_Mult" );
     trc -> add_method( TowerRho::Method::MULT, "TowerRho_MULT_HCALIN" );
     trc -> add_tower_input( GetTowerInput( Jet::HCALIN_TOWERINFO ) );
+    trc -> set_jet_abs_eta( 10.0 );
+    trc -> set_use_signed_sum( true );
     se -> registerSubsystem( trc );  
     
     trc = new DetermineTowerRho( "DetermineTowerRho_HCALOUT_Mult" );
     trc -> add_method( TowerRho::Method::MULT, "TowerRho_MULT_HCALOUT" );
     trc -> add_tower_input( GetTowerInput( Jet::HCALOUT_TOWERINFO ) );
+    trc -> set_jet_abs_eta( 10.0 );
+    trc -> set_use_signed_sum( true );
     se -> registerSubsystem( trc );
 
-    const std::string rho_eta_calib_path = RhoEtaCalibLookup::GetCalibPath( run_number, "scaled" );
+    const std::string rho_eta_calib_path = RhoEtaCalibLookup::GetCalibPath( run_number, is_scaled ? "scaled" : "" );
 
     auto * subrho = new SubtractTowersRhov1(  "SubtractTowersRho_CEMC_Mult" );
     subrho -> set_rhoNode("TowerRho_MULT_CEMC");
@@ -316,6 +371,11 @@ void Fun4All_Dijets_Sim (
         anaout -> add_rho_nodes( rho_node );
     }
     anaout -> add_jet_node( "AntiKt_TowerInfo_r03" );
+    if ( !hijing_tree.empty() )
+    {
+        // <sub1|rho>_jet_<pythia|hijing>_E and _emfrac
+        anaout -> add_hijing_tower_prefix( "TOWERINFO_HIJING" );
+    }
     anaout -> add_cemc_node(  "TOWERINFO_CALIB_CEMC_RETOWER" , true );
     anaout -> add_ihcal_node( "TOWERINFO_CALIB_HCALIN" , true );
     anaout -> add_ohcal_node( "TOWERINFO_CALIB_HCALOUT" , true );
@@ -344,6 +404,20 @@ TowerJetInput * GetTowerInput(
     auto * input = new TowerJetInput( src, prefix );
     input -> set_GlobalVertexType( GlobalVertex::MBD );
     return input;
+}
+
+// <tag>/dsts/<sample>/<scaled|unsclaed>/DST_*_pass2-<seg>.root
+//   -> <tag>/trees/CALO_TREE_noNoise_hijing31_pass1-<seg>.root,
+// the HIJING-only towers pass 2 (condor/sim_pass12.sh) built that DST from
+std::string GetHijingTreePath( const std::string & dstfile )
+{
+    const auto dsts = dstfile.rfind( "/dsts/" );
+    const auto dash = dstfile.rfind( '-' );
+    if ( dsts == std::string::npos || dash == std::string::npos || dash < dsts )
+    {
+        return "";
+    }
+    return dstfile.substr( 0, dsts ) + "/trees/CALO_TREE_noNoise_hijing31_pass1" + dstfile.substr( dash );
 }
 
 #endif

@@ -277,7 +277,7 @@ int AnaTree::process_event( PHCompositeNode *topNode )
     {
         // get minbias
         m_is_minbias = 0;
-        auto * minbias = findNode::getClass< MinimumBiasInfov1 >( topNode, m_minbias_node );
+        auto * minbias = findNode::getClass< MinimumBiasInfo >( topNode, m_minbias_node );
         if( !minbias ) 
         {
             std::cout << PHWHERE << " No minbias packet found! Abort." << std::endl;

@@ -12,6 +12,8 @@
 
 #include <Calo_Calib.C>
 
+#include <caloreco/CaloTowerCalib.h>
+
 #include <fun4all/Fun4AllServer.h>
 #include <fun4all/Fun4AllDstInputManager.h>
 #include <fun4all/Fun4AllRunNodeInputManager.h>
@@ -155,6 +157,26 @@ void Fun4All_Dijets_AuAu (
 
     Process_Calo_Calib( ); 
 
+    // The shared Calo_Calib.C (new.14) switches the ZS cross calibration on for
+    // CEMC, IHCal and OHCal and calls set_doAbortMissingCalib(true), which also
+    // sets the abort-on-missing-ZS flag. newcdbtag carries no *_ZSCrossCalib for
+    // any run2auau run, so every job died in InitRun with
+    //   "No ZS cross calibration found for CEMC_ZSCrossCalib and abort mode is set"
+    // Switching it off reproduces the calorimeter treatment of the productions
+    // made before that build, which applied no ZS cross calibration either.
+    // Remove this once the ZS cross calibrations are in the CDB for this tag.
+    for ( const char * calibnode : { "CEMCCALIB", "HCALOUT", "HCALIN" } )
+    {
+        auto * calib = dynamic_cast<CaloTowerCalib *>( se -> getSubsysReco( calibnode ) );
+        if ( !calib )
+        {
+            std::cout << "Fun4All_Dijets_AuAu: no CaloTowerCalib node " << calibnode << std::endl;
+            continue;
+        }
+        calib -> set_doZScrosscalib( false );
+        calib -> set_doAbortNoZSCalib( false );
+    }
+
     auto * epreco = new EventPlaneReco( );
     epreco -> set_inputNode( "TOWERINFO_CALIB_SEPD" );
     epreco -> set_EventPlaneInfoNodeName( "EventplaneinfoMap" );
@@ -251,19 +273,28 @@ void Fun4All_Dijets_AuAu (
     tjr -> Verbosity( 0 );
     se -> registerSubsystem( tjr );
     
+    // rho must be computed as in the trees the rho eta calibrations were derived
+    // from (v007: every kT jet in the acceptance, signed E_T sum); with the
+    // default jet |eta| < 1.1 - R the rho, and so the subtracted UE, differs
     auto * trc = new DetermineTowerRho( "DetermineTowerRho_CEMC_Mult" );
     trc -> add_method( TowerRho::Method::MULT, "TowerRho_MULT_CEMC" );
     trc -> add_tower_input( GetTowerInput( Jet::CEMC_TOWERINFO_RETOWER ) );
+    trc -> set_jet_abs_eta( 10.0 );
+    trc -> set_use_signed_sum( true );
     se -> registerSubsystem( trc );
 
     trc = new DetermineTowerRho( "DetermineTowerRho_HCALIN_Mult" );
     trc -> add_method( TowerRho::Method::MULT, "TowerRho_MULT_HCALIN" );
     trc -> add_tower_input( GetTowerInput( Jet::HCALIN_TOWERINFO ) );
+    trc -> set_jet_abs_eta( 10.0 );
+    trc -> set_use_signed_sum( true );
     se -> registerSubsystem( trc );  
     
     trc = new DetermineTowerRho( "DetermineTowerRho_HCALOUT_Mult" );
     trc -> add_method( TowerRho::Method::MULT, "TowerRho_MULT_HCALOUT" );
     trc -> add_tower_input( GetTowerInput( Jet::HCALOUT_TOWERINFO ) );
+    trc -> set_jet_abs_eta( 10.0 );
+    trc -> set_use_signed_sum( true );
     se -> registerSubsystem( trc );
 
     const std::string rho_eta_calib_path = RhoEtaCalibLookup::GetCalibPath( run_number );

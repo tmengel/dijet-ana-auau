@@ -79,6 +79,14 @@ class AnaTreev1 : public SubsysReco
 
   void add_jet_node ( const std::string & node ) { m_jet_node = node; }
 
+  // embedded simulation only: prefix of the HIJING-only towers written by
+  // HijingTowerLoader (+ RetowerCEMC), e.g. TOWERINFO_HIJING. Splits the
+  // unsubtracted energy of every sub1 and rho jet into its HIJING part and
+  // the rest (PYTHIA + noise): branches <sub1|rho>_jet_<pythia|hijing>_E and
+  // _emfrac, _ihcalfrac, _ohcalfrac ( E_layer / E, as Jet::get_emcal_frac );
+  // pythia_E + hijing_E = unsub_E
+  void add_hijing_tower_prefix ( const std::string & prefix = "TOWERINFO_HIJING" ) { m_hijing_tower_prefix = prefix; }
+
   // background kT jets saved by DetermineTowerRho::add_method( ..., jet_node ),
   // one call per node (e.g. Kt_TowerRho_CEMC_r04). Branches are
   // <node>_E/eta/phi/pT/ncomp, plus <node>_seed (prop_SeedItr: 1 = omitted as a
@@ -252,6 +260,8 @@ class AnaTreev1 : public SubsysReco
   std::vector < std::vector < float > > m_rho_jet_constituent_eta {};
   std::vector < std::vector < float > > m_rho_jet_constituent_pT {};
   std::vector < std::vector < int > > m_rho_jet_constituent_srcID {};
+  // HIJING-only towers, empty = no PYTHIA/HIJING split
+  std::string m_hijing_tower_prefix { "" };
 
   // general rho
   std::vector< std::string > m_rho_nodes {};
@@ -273,6 +283,7 @@ class AnaTreev1 : public SubsysReco
   {
     TowerInfoContainer    * sub   { nullptr }; // towers the jets were clustered from
     TowerInfoContainer    * unsub { nullptr }; // same channels before UE subtraction
+    TowerInfoContainer    * hijing { nullptr }; // HIJING part of unsub, if requested
     RawTowerGeomContainer * geom  { nullptr };
     double radius { 0.0 };
   };
@@ -283,6 +294,9 @@ class AnaTreev1 : public SubsysReco
     float unsub_py { 0.0 };
     float unsub_pz { 0.0 };
     float unsub_E  { 0.0 };
+    // per layer ( 0 = CEMC, 1 = HCALIN, 2 = HCALOUT ); hijing only with hijing towers
+    float layer_unsub_E[3] { 0.0, 0.0, 0.0 };
+    float layer_hijing_E[3] { 0.0, 0.0, 0.0 };
     std::vector < float > E {};
     std::vector < float > phi {};
     std::vector < float > eta {};
@@ -294,6 +308,22 @@ class AnaTreev1 : public SubsysReco
   // TOWERINFO_CALIB + _SUB1 or MULTSUB_TOWERINFO_CALIB + ""
   void LoadLayerTowers( PHCompositeNode * topNode, const std::string & sub_node_prefix, const std::string & sub_node_suffix, LayerTowers layers[3] );
   void FillJetConstituents( Jet * jet, const LayerTowers layers[3], JetConstituents & out ) const;
+
+  // PYTHIA ( = unsub - HIJING ) and HIJING energy and layer fractions, per jet
+  // of one collection; frac[0..2] = emfrac, ihcalfrac, ohcalfrac
+  struct JetSplitBranches
+  {
+    std::vector < float > pythia_E {};
+    std::vector < float > hijing_E {};
+    std::vector < float > pythia_frac[3] {};
+    std::vector < float > hijing_frac[3] {};
+
+    void Branch( TTree * tree, const std::string & prefix );
+    void Clear();
+    void Fill( const JetConstituents & cons );
+  };
+  JetSplitBranches m_sub1_jet_split {};
+  JetSplitBranches m_rho_jet_split {};
 
   TowerInfoContainer * LoadTowerInfoContainer( PHCompositeNode *topNode, const std::string & name );
   RawTowerGeomContainer * LoadTowerGeomContainer( PHCompositeNode *topNode, const std::string & name );

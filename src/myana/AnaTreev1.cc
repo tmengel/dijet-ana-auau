@@ -56,6 +56,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -239,6 +240,10 @@ int AnaTreev1::Init( PHCompositeNode * /*topNode*/ )
         m_tree  -> Branch( "sub1_jet_constituent_eta", &m_sub1_jet_constituent_eta );
         m_tree  -> Branch( "sub1_jet_constituent_pT", &m_sub1_jet_constituent_pT );
         m_tree  -> Branch( "sub1_jet_constituent_srcID", &m_sub1_jet_constituent_srcID );
+        if ( !m_hijing_tower_prefix.empty() )
+        {
+            m_sub1_jet_split.Branch( m_tree, "sub1_jet" );
+        }
     }
 
     if ( !m_towerbkgd_v2_node.empty() )
@@ -267,6 +272,10 @@ int AnaTreev1::Init( PHCompositeNode * /*topNode*/ )
         m_tree  -> Branch( "rho_jet_constituent_eta", &m_rho_jet_constituent_eta );
         m_tree  -> Branch( "rho_jet_constituent_pT", &m_rho_jet_constituent_pT );
         m_tree  -> Branch( "rho_jet_constituent_srcID", &m_rho_jet_constituent_srcID );
+        if ( !m_hijing_tower_prefix.empty() )
+        {
+            m_rho_jet_split.Branch( m_tree, "rho_jet" );
+        }
     }
 
     
@@ -361,7 +370,7 @@ int AnaTreev1::process_event( PHCompositeNode *topNode )
     {
         // get minbias
         m_is_minbias = 0;
-        auto * minbias = findNode::getClass< MinimumBiasInfov1 >( topNode, m_minbias_node );
+        auto * minbias = findNode::getClass< MinimumBiasInfo >( topNode, m_minbias_node );
         if( !minbias ) 
         {
             std::cout << PHWHERE << " No minbias packet found! Abort." << std::endl;
@@ -752,6 +761,7 @@ int AnaTreev1::process_event( PHCompositeNode *topNode )
         m_sub1_jet_constituent_eta.clear();
         m_sub1_jet_constituent_pT.clear();
         m_sub1_jet_constituent_srcID.clear();
+        m_sub1_jet_split.Clear();
 
         m_sub1_jet_towerbkgd_ue.clear();
         m_sub1_jet_towerbkgd_v2 = 0.0;
@@ -829,6 +839,10 @@ int AnaTreev1::process_event( PHCompositeNode *topNode )
             m_sub1_jet_constituent_eta.push_back( std::move( cons.eta ) );
             m_sub1_jet_constituent_pT.push_back( std::move( cons.pT ) );
             m_sub1_jet_constituent_srcID.push_back( std::move( cons.srcID ) );
+            if ( !m_hijing_tower_prefix.empty() )
+            {
+                m_sub1_jet_split.Fill( cons );
+            }
 
             ++ijet;
         } // end loop over jets
@@ -877,6 +891,7 @@ int AnaTreev1::process_event( PHCompositeNode *topNode )
         m_rho_jet_constituent_eta.clear();
         m_rho_jet_constituent_pT.clear();
         m_rho_jet_constituent_srcID.clear();
+        m_rho_jet_split.Clear();
 
         m_rho_jet_cemc_rho = 0.0;
         m_rho_jet_hcalin_rho = 0.0;
@@ -947,6 +962,10 @@ int AnaTreev1::process_event( PHCompositeNode *topNode )
             m_rho_jet_constituent_eta.push_back( std::move( cons.eta ) );
             m_rho_jet_constituent_pT.push_back( std::move( cons.pT ) );
             m_rho_jet_constituent_srcID.push_back( std::move( cons.srcID ) );
+            if ( !m_hijing_tower_prefix.empty() )
+            {
+                m_rho_jet_split.Fill( cons );
+            }
 
             ++ijet;
         } // end loop over jets
@@ -1148,6 +1167,10 @@ void AnaTreev1::LoadLayerTowers( PHCompositeNode * topNode, const std::string & 
     {
         layers[i].sub    = LoadTowerInfoContainer( topNode, sub_node_prefix + "_" + k_layer_name[i] + sub_node_suffix );
         layers[i].unsub  = LoadTowerInfoContainer( topNode, std::string( "TOWERINFO_CALIB_" ) + k_layer_name[i] );
+        if ( !m_hijing_tower_prefix.empty() )
+        {
+            layers[i].hijing = LoadTowerInfoContainer( topNode, m_hijing_tower_prefix + "_" + k_layer_name[i] );
+        }
         layers[i].geom   = LoadTowerGeomContainer( topNode, k_layer_geom[i] );
         layers[i].radius = m_calo_r[i];
     }
@@ -1221,12 +1244,65 @@ void AnaTreev1::FillJetConstituents( Jet * jet, const LayerTowers layers[3], Jet
         out.unsub_py += un_pT * sin( comp_phi );
         out.unsub_pz += un_pT * sinh( comp_eta );
         out.unsub_E  += un_E;
+        out.layer_unsub_E[layer_idx] += un_E;
+        if ( layer.hijing )
+        {
+            // same channel on the same grid as the unsubtracted tower
+            auto * hijing_tower = layer.hijing->get_tower_at_channel( comp.second );
+            out.layer_hijing_E[layer_idx] += hijing_tower ? hijing_tower->get_energy() : std::numeric_limits<float>::quiet_NaN();
+        }
 
         out.E.push_back(comp_E);
         out.phi.push_back(comp_phi);
         out.eta.push_back(comp_eta);
         out.pT.push_back(un_pT);
         out.srcID.push_back(static_cast<int>(comp.first));
+    }
+}
+
+void AnaTreev1::JetSplitBranches::Branch( TTree * tree, const std::string & prefix )
+{
+    static const char * const k_frac_name[3] = { "emfrac", "ihcalfrac", "ohcalfrac" };
+    tree -> Branch( ( prefix + "_pythia_E" ).c_str(), &pythia_E );
+    tree -> Branch( ( prefix + "_hijing_E" ).c_str(), &hijing_E );
+    for ( int i = 0; i < 3; ++i )
+    {
+        tree -> Branch( ( prefix + "_pythia_" + k_frac_name[i] ).c_str(), &pythia_frac[i] );
+        tree -> Branch( ( prefix + "_hijing_" + k_frac_name[i] ).c_str(), &hijing_frac[i] );
+    }
+}
+
+void AnaTreev1::JetSplitBranches::Clear()
+{
+    pythia_E.clear();
+    hijing_E.clear();
+    for ( int i = 0; i < 3; ++i )
+    {
+        pythia_frac[i].clear();
+        hijing_frac[i].clear();
+    }
+}
+
+void AnaTreev1::JetSplitBranches::Fill( const JetConstituents & cons )
+{
+    // PYTHIA is what is left of the unsubtracted towers after the HIJING part,
+    // so it also carries the electronic noise
+    float pythia_layer_E[3];
+    for ( int i = 0; i < 3; ++i )
+    {
+        pythia_layer_E[i] = cons.layer_unsub_E[i] - cons.layer_hijing_E[i];
+    }
+    const float hijing = cons.layer_hijing_E[0] + cons.layer_hijing_E[1] + cons.layer_hijing_E[2];
+    const float pythia = pythia_layer_E[0] + pythia_layer_E[1] + pythia_layer_E[2];
+    pythia_E.push_back( pythia );
+    hijing_E.push_back( hijing );
+
+    // energy fraction per layer, the definition of Jet::get_emcal_frac
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for ( int i = 0; i < 3; ++i )
+    {
+        pythia_frac[i].push_back( ( pythia != 0 ) ? pythia_layer_E[i] / pythia : nan );
+        hijing_frac[i].push_back( ( hijing != 0 ) ? cons.layer_hijing_E[i] / hijing : nan );
     }
 }
 

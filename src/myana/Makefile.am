@@ -18,6 +18,7 @@ pkginclude_HEADERS = \
   EventCut.h \
   EventCutReport.h \
   EventSelector.h \
+  HijingTowerLoader.h \
   MinBiasCut.h \
   RhoEtaCalibLookup.h \
   RhoSubDebug.h \
@@ -33,6 +34,7 @@ libmyana_la_SOURCES = \
   AnaUtils.cc \
   EventCutReport.cc \
   EventSelector.cc \
+  HijingTowerLoader.cc \
   MinBiasCut.cc \
   RhoSubDebug.cc \
   TriggerSelect.cc \

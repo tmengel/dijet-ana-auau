@@ -25,7 +25,7 @@ void MinBiasCut::identify(std::ostream &os) const
 bool MinBiasCut::operator()(PHCompositeNode *topNode)
 {
     // get minbias info
-    auto * node = findNode::getClass<MinimumBiasInfov1>(topNode, GetNodeName());
+    auto * node = findNode::getClass<MinimumBiasInfo>(topNode, GetNodeName());
     if( !node ){
         std::cerr << Name() + "::operator(PHCompositeNode *topNode) Could not find " + GetNodeName() << std::endl;
         exit(-1); // this is a fatal error
